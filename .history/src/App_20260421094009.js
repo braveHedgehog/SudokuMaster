@@ -1,0 +1,485 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  View, Text, TouchableOpacity, StyleSheet, SafeAreaView, 
+  StatusBar, LayoutAnimation, UIManager, Platform, Dimensions, ScrollView
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import BootSplash from "react-native-bootsplash";
+import { generatePuzzle, checkWin } from './util';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+const { width: screenWidth } = Dimensions.get('window');
+const BOARD_SIZE = screenWidth - 24; 
+const CELL_SIZE = BOARD_SIZE / 9;
+
+const SudokuApp = () => {
+  const [gameState, setGameState] = useState('menu'); 
+  const [board, setBoard] = useState([]);
+  const [solvedBoard, setSolvedBoard] = useState([]);
+  const [selectedCell, setSelectedCell] = useState(null);
+  const [isPaused, setIsPaused] = useState(false);
+  
+  
+  const [isLevelMode, setIsLevelMode] = useState(false);
+  const [isDailyMode, setIsDailyMode] = useState(false);
+  const [difficulty, setDifficulty] = useState('medium');
+
+  
+  const [level, setLevel] = useState(1);
+  const [score, setScore] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [mistakes, setMistakes] = useState(0);
+  const [hintsLeft, setHintsLeft] = useState(2);
+  const [stats, setStats] = useState({
+    totalGames: 0,
+    totalWins: 0,
+    totalScore: 0,
+    bestTimes: { easy: null, medium: null, hard: null }
+  });
+
+  const [isActive, setIsActive] = useState(false);
+  const [isWon, setIsWon] = useState(false);
+  const [isGameOver, setIsGameOver] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [isPencilMode, setIsPencilMode] = useState(false);
+
+ 
+  useEffect(() => {
+    const loadAllData = async () => {
+      try {
+        const savedLvl = await AsyncStorage.getItem('@sudoku_level');
+        if (savedLvl) setLevel(parseInt(savedLvl));
+
+        const savedStats = await AsyncStorage.getItem('@sudoku_stats');
+        if (savedStats) setStats(JSON.parse(savedStats));
+      } catch (e) { console.error(e); }
+    };
+    loadAllData();
+  }, []);
+
+  useEffect(() => {
+    const loadAllData = async () => {
+      try {
+        const savedLvl = await AsyncStorage.getItem('@sudoku_level');
+        if (savedLvl) setLevel(parseInt(savedLvl));
+
+        const savedStats = await AsyncStorage.getItem('@sudoku_stats');
+        if (savedStats) setStats(JSON.parse(savedStats));
+      } catch (e) { 
+        console.error(e); 
+      } finally {
+        BootSplash.hide({ fade: true });
+      }
+    };
+    loadAllData();
+  }, []);
+
+  useEffect(() => {
+    let interval = null;
+    if (isActive && !isPaused) {
+      interval = setInterval(() => setSeconds(s => s + 1), 1000);
+    } else {
+      clearInterval(interval);
+    }
+    return () => clearInterval(interval);
+  }, [isActive, isPaused]);
+
+  
+  const updateStats = async (won, diff, time, earnedScore) => {
+    let newStats = { ...stats };
+    newStats.totalGames += 1;
+    if (won) {
+      newStats.totalWins += 1;
+      newStats.totalScore += earnedScore;
+      
+      
+      if (diff !== 'level' && diff !== 'daily') {
+        const currentBest = newStats.bestTimes[diff];
+        if (currentBest === null || time < currentBest) {
+          newStats.bestTimes[diff] = time;
+        }
+      }
+    }
+    setStats(newStats);
+    await AsyncStorage.setItem('@sudoku_stats', JSON.stringify(newStats));
+  };
+
+  const formatTime = (totalSeconds) => {
+    if (totalSeconds === null) return "--:--";
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  
+  const initGame = (emptyCount, seed = null) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const { puzzle, solution } = generatePuzzle(emptyCount, seed);
+    setBoard(puzzle);
+    setSolvedBoard(solution);
+    setSelectedCell(null);
+    setSeconds(0);
+    setScore(0);
+    setMistakes(0);
+    setHintsLeft(2);
+    setIsPaused(false);
+    setIsWon(false);
+    setIsGameOver(false);
+    setIsActive(true);
+    setGameState('playing');
+  };
+
+  const startLevelGame = (currentLvl) => {
+    setIsLevelMode(true); setIsDailyMode(false);
+    setDifficulty('level');
+    initGame(Math.min(25 + (currentLvl * 2), 64));
+  };
+
+  const startFreeGame = (diff) => {
+    setIsLevelMode(false); setIsDailyMode(false);
+    setDifficulty(diff);
+    const counts = { easy: 30, medium: 45, hard: 58 };
+    initGame(counts[diff]);
+  };
+ 
+
+  const togglePause = () => {
+    if (!isWon && !isGameOver) {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setIsPaused(!isPaused);
+    }
+  };
+
+  const handleCellPress = (row, col) => {
+    if (!isWon && !isGameOver && !isPaused) {
+      setSelectedCell({ row, col });
+    }
+  };
+
+  const handleErase = () => {
+    if (selectedCell && !board[selectedCell.row][selectedCell.col].isFixed && !isPaused && !isWon && !isGameOver) {
+      const updated = board.map(r => r.map(c => ({ ...c })));
+      updated[selectedCell.row][selectedCell.col] = { value: 0, isError: false, isFixed: false, notes: [] };
+      setBoard(updated);
+    }
+  };
+
+  const handleNextLevel = async () => {
+    const n = level + 1;
+    setLevel(n);
+    await AsyncStorage.setItem('@sudoku_level', n.toString());
+    startLevelGame(n);
+  };
+
+  const startDailyChallenge = () => {
+    setIsLevelMode(false); setIsDailyMode(true);
+    setDifficulty('daily');
+    
+    const todaySeed = parseInt(new Date().toISOString().slice(0, 10).replace(/-/g, ""));
+    initGame(48, todaySeed);
+  };
+
+  
+  const calculatePoints = (row, col) => {
+    let emptyRelated = 0;
+    for (let i = 0; i < 9; i++) {
+        if (board[row][i].value === 0) emptyRelated++;
+        if (board[i][col].value === 0) emptyRelated++;
+    }
+    return 10 + (emptyRelated * 5); 
+  };
+
+  const handleNumberPress = (num) => {
+    if (isWon || isGameOver || isPaused || !selectedCell) return;
+    const { row, col } = selectedCell;
+    if (board[row][col].isFixed) return;
+
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const updatedBoard = board.map(r => r.map(c => ({ ...c, notes: [...c.notes] })));
+
+    if (isPencilMode) {
+      if (updatedBoard[row][col].value !== 0) return;
+      const idx = updatedBoard[row][col].notes.indexOf(num);
+      if (idx > -1) updatedBoard[row][col].notes.splice(idx, 1);
+      else updatedBoard[row][col].notes.push(num);
+      setBoard(updatedBoard);
+      return;
+    }
+
+    const isCorrect = (num === solvedBoard[row][col]);
+    if (isCorrect) {
+      const earned = calculatePoints(row, col);
+      setScore(s => s + earned);
+      updatedBoard[row][col] = { value: num, isError: false, isFixed: true, notes: [], isJustCorrected: true };
+      setBoard(updatedBoard);
+      setTimeout(() => setBoard(b => b.map(r => r.map(c => ({ ...c, isJustCorrected: false })))), 500);
+
+      if (checkWin(updatedBoard)) {
+        setIsWon(true); setIsActive(false);
+        updateStats(true, difficulty, seconds, score + earned);
+      }
+    } else {
+      updatedBoard[row][col] = { ...updatedBoard[row][col], value: num, isError: true };
+      setBoard(updatedBoard);
+      setMistakes(m => {
+        const nextM = m + 1;
+        if (nextM >= 3) { 
+            setIsGameOver(true); setIsActive(false); 
+            updateStats(false, difficulty, seconds, score);
+        }
+        return nextM;
+      });
+    }
+  };
+
+  
+  const getNumberCounts = () => {
+    const c = {1:0, 2:0, 3:0, 4:0, 5:0, 6:0, 7:0, 8:0, 9:0};
+    board.forEach(r => r.forEach(cell => { if (cell.value && !cell.isError) c[cell.value]++; }));
+    return c;
+  };
+
+  if (gameState === 'menu') {
+    return (
+      <SafeAreaView style={[styles.menuContainer, isDarkMode && styles.darkMenuContainer]}>
+        <TouchableOpacity style={styles.themeToggleMenu} onPress={() => setIsDarkMode(!isDarkMode)}>
+          <Text style={{ fontSize: 24 }}>{isDarkMode ? '☀️' : '🌙'}</Text>
+        </TouchableOpacity>
+        
+        <View style={styles.menuTitleBox}>
+          <Text style={[styles.mainTitle, isDarkMode && styles.darkMainTitle]}>SUDOKU MASTER</Text>
+          <Text style={[styles.subTitle, isDarkMode && styles.subTitle]}>Zeka & Strateji</Text>
+        </View>
+
+        <TouchableOpacity style={[styles.menuButton, {backgroundColor: '#3B82F6'}]} onPress={() => startLevelGame(level)}>
+          <Text style={styles.menuButtonText}>🚀 Kariyer: Seviye {level}</Text>
+        </TouchableOpacity>
+        
+        <TouchableOpacity style={[styles.menuButton, {backgroundColor: '#F59E0B'}]} onPress={startDailyChallenge}>
+          <Text style={styles.menuButtonText}>📅 Günlük Yarışma</Text>
+        </TouchableOpacity>
+
+        <View style={styles.divider} />
+
+        <View style={styles.freePlayRow}>
+            <TouchableOpacity style={[styles.smallBtn, {backgroundColor: '#10B981'}]} onPress={() => startFreeGame('easy')}><Text style={styles.btnT_W}>Kolay</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.smallBtn, {backgroundColor: '#6366F1'}]} onPress={() => startFreeGame('medium')}><Text style={styles.btnT_W}>Orta</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.smallBtn, {backgroundColor: '#EF4444'}]} onPress={() => startFreeGame('hard')}><Text style={styles.btnT_W}>Zor</Text></TouchableOpacity>
+        </View>
+
+        <TouchableOpacity style={styles.statsEntryBtn} onPress={() => setGameState('stats')}>
+          <Text style={styles.statsEntryText}>📊 İstatistikler ve Başarılar</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
+  if (gameState === 'stats') {
+    return (
+        <SafeAreaView style={[styles.menuContainer, isDarkMode && styles.darkMenuContainer]}>
+            <Text style={[styles.mainTitle, isDarkMode && styles.darkMainTitle, {fontSize: 28, marginBottom: 30}]}>İSTATİSTİKLER</Text>
+            
+            <View style={styles.statsCard}>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Toplam Oyun</Text><Text style={styles.statValue}>{stats.totalGames}</Text></View>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Kazanma Oranı</Text><Text style={styles.statValue}>%{stats.totalGames > 0 ? Math.round((stats.totalWins / stats.totalGames) * 100) : 0}</Text></View>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Toplam Puan</Text><Text style={styles.statValue}>{stats.totalScore.toLocaleString()}</Text></View>
+            </View>
+
+            <Text style={[styles.subTitle, {marginTop: 20, marginBottom: 10}]}>En İyi Süreler</Text>
+            <View style={styles.statsCard}>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Kolay</Text><Text style={styles.statValue}>{formatTime(stats.bestTimes.easy)}</Text></View>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Orta</Text><Text style={styles.statValue}>{formatTime(stats.bestTimes.medium)}</Text></View>
+                <View style={styles.statItem}><Text style={styles.statLabel}>Zor</Text><Text style={styles.statValue}>{formatTime(stats.bestTimes.hard)}</Text></View>
+            </View>
+
+            <TouchableOpacity style={[styles.menuButton, {backgroundColor: '#64748B', marginTop: 40}]} onPress={() => setGameState('menu')}>
+                <Text style={styles.menuButtonText}>Ana Menüye Dön</Text>
+            </TouchableOpacity>
+        </SafeAreaView>
+    );
+  }
+ 
+  const numCounts = getNumberCounts();
+
+  return (
+    <SafeAreaView style={[styles.container, isDarkMode && styles.darkContainer]}>
+      <View style={styles.header}>
+        <View style={styles.headerTopRow}>
+          <TouchableOpacity onPress={() => setGameState('menu')}><Text style={styles.backText}>← Menü</Text></TouchableOpacity>
+          <View style={styles.headerTitle}>
+            <Text style={[styles.headerTitle, isDarkMode && styles.darkHeaderTitle]}>{isDailyMode ? "GÜNLÜK YARIŞMA" : "SUDOKU MASTER"}</Text>
+            {isLevelMode && <Text style={styles.headerSubTitle}>Seviye {level}</Text>}
+          </View>
+          <TouchableOpacity onPress={() => setIsDarkMode(!isDarkMode)}><Text style={{ fontSize: 22 }}>{isDarkMode ? '☀️' : '🌙'}</Text></TouchableOpacity>
+        </View>
+        <View style={[styles.statsRow, isDarkMode && styles.darkStatsRow]}>
+          <Text style={[styles.mistakeText, isDarkMode && styles.mistakeText]}>Hata: {mistakes}/3</Text>
+          <View style={styles.scoreBox}><Text style={styles.scoreTitle}>SKOR</Text><Text style={styles.scoreValue}>{score}</Text></View>
+          <View style={styles.timerBox}>
+            <Text style={[styles.timerText, isDarkMode && styles.darkTimerText]}>{formatTime(seconds)}</Text>
+            <TouchableOpacity onPress={togglePause} style={styles.pauseBtn}><Text>{isPaused ? '▶️' : '⏸️'}</Text></TouchableOpacity>
+          </View>
+        </View>
+      </View>
+      
+      <View style={styles.boardWrapper}>
+        <View style={[styles.board, isDarkMode && styles.darkBoard]}>
+          {board.map((row, ri) => (
+            <View key={ri} style={styles.row}>
+              {row.map((cell, ci) => {
+                const isSelected = selectedCell?.row === ri && selectedCell?.col === ci;
+                const isRelated = selectedCell && (ri === selectedCell.row || ci === selectedCell.col || (Math.floor(ri/3) === Math.floor(selectedCell.row/3) && Math.floor(ci/3) === Math.floor(selectedCell.col/3)));
+                const isSame = selectedCell && board[selectedCell.row][selectedCell.col].value !== 0 && board[selectedCell.row][selectedCell.col].value === cell.value;
+                return (
+                  <TouchableOpacity 
+    key={ci} 
+    style={[
+      styles.cell, 
+      isDarkMode && styles.darkCell, 
+      (ci+1)%3===0 && ci!==8 && (isDarkMode ? styles.darkBoard : styles.borderR), 
+      (ri+1)%3===0 && ri!==8 && (isDarkMode ? styles.darkBoard : styles.borderB), 
+      isRelated && (isDarkMode ? styles.relHighlight : styles.relHighlight), // <-- DÜZELTİLDİ
+      isSame && (isDarkMode ? styles.sameHighlight : styles.sameHighlight), // <-- DÜZELTİLDİ
+      isSelected && (isDarkMode ? styles.darkSel : styles.sel), // <-- DÜZELTİLDİ
+      cell.isJustCorrected && {backgroundColor: '#4fc3f7'}
+    ]} 
+    onPress={() => handleCellPress(ri, ci)}
+   />
+                );
+              })}
+            </View>
+          ))}
+          {isPaused && <View style={styles.pauseOverlay}><Text style={styles.pauseTitle}>Duraklatıldı</Text><TouchableOpacity style={styles.resumeBtn} onPress={togglePause}><Text style={styles.resumeBtnText}>Devam Et</Text></TouchableOpacity></View>}
+        </View>
+      </View>
+
+      <View style={styles.bottomContainer}>
+        <View style={styles.controlsRow}>
+          <TouchableOpacity style={[styles.actionBtn, styles.lightActionBtn]} onPress={handleErase}><Text style={styles.btnT}>⌫ Sil</Text></TouchableOpacity>
+          <TouchableOpacity style={[styles.actionBtn, isPencilMode ? styles.activePencilBtn : styles.lightActionBtn]} onPress={() => setIsPencilMode(!isPencilMode)}><Text style={isPencilMode ? styles.activePencilText : styles.btnT}>✎ Notlar</Text></TouchableOpacity>
+          <TouchableOpacity style={[styles.actionBtn, hintsLeft > 0 ? styles.hintBtn : {backgroundColor: '#E2E8F0'}]} onPress={() => !isPaused && !isWon && (async () => {
+              
+              let empties = [];
+              board.forEach((r, ri) => r.forEach((c, ci) => { if (c.value === 0) empties.push({ ri, ci }); }));
+              if (hintsLeft > 0 && empties.length > 0) {
+                const rand = empties[Math.floor(Math.random() * empties.length)];
+                const correct = solvedBoard[rand.ri][rand.ci];
+                const updated = board.map(r => r.map(c => ({ ...c })));
+                updated[rand.ri][rand.ci] = { value: correct, isError: false, isFixed: true, notes: [], isJustCorrected: true };
+                setBoard(updated);
+                setHintsLeft(hintsLeft - 1);
+                setTimeout(() => setBoard(b => b.map(r => r.map(c => ({ ...c, isJustCorrected: false })))), 500);
+                if (checkWin(updated)) { setIsWon(true); setIsActive(false); updateStats(true, difficulty, seconds, score); }
+              }
+          })()}><Text style={hintsLeft > 0 ? {color: '#fff', fontWeight: 'bold'} : {color: '#94A3B8'}}>💡 İpucu({hintsLeft})</Text></TouchableOpacity>
+        </View>
+        <View style={styles.numPad}>
+          {[1,2,3,4,5,6,7,8,9].map(n => {
+            const completed = numCounts[n] >= 9;
+            return (
+              <TouchableOpacity key={n} style={[styles.numBtn, isDarkMode && styles.darkNumBtn, completed && {opacity: 0.2}]} onPress={() => !completed && handleNumberPress(n)}>
+                <Text style={[styles.numBtnT, isDarkMode && styles.darkNumBtnT]}>{n}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {(isWon || isGameOver) && (
+        <View style={[styles.resOverlay, isDarkMode && styles.darkResOverlay]}>
+          <Text style={[styles.resTitle, {color: isWon ? '#10B981' : '#EF4444'}]}>{isWon ? 'TEBRİKLER!' : 'OYUN BİTTİ'}</Text>
+          <Text style={[styles.resText, isDarkMode && styles.darkHeaderTitle]}>{isWon ? `Skorunuz: ${score}` : '3 hata yaptınız.'}</Text>
+          {isWon && isLevelMode ? <TouchableOpacity style={styles.nextBtn} onPress={handleNextLevel}><Text style={styles.nextBtnText}>Sonraki Seviye 🚀</Text></TouchableOpacity> : <TouchableOpacity style={styles.menuReturnBtn} onPress={() => setGameState('menu')}><Text style={styles.menuReturnText}>Menüye Dön</Text></TouchableOpacity>}
+        </View>
+      )}
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F8FAFC', alignItems: 'center', paddingTop: 40 },
+  menuContainer: { flex: 1, backgroundColor: '#F8FAFC', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  darkContainer: { backgroundColor: '#0F172A' },
+  darkMenuContainer: { backgroundColor: '#0F172A' },
+  themeToggleMenu: { position: 'absolute', top: 60, right: 30 },
+  menuTitleBox: { alignItems: 'center', marginBottom: 40 },
+  mainTitle: { fontSize: 36, fontWeight: '800', color: '#0F172A' },
+  darkMainTitle: { color: '#F8FAFC' },
+  subTitle: { fontSize: 14, color: '#64748B', letterSpacing: 2, textTransform: 'uppercase' },
+  menuButton: { width: '100%', padding: 18, borderRadius: 16, alignItems: 'center', marginBottom: 12 },
+  menuButtonText: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
+  divider: { height: 1, backgroundColor: '#E2E8F0', width: '80%', marginVertical: 20 },
+  freePlayRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginBottom: 20 },
+  smallBtn: { flex: 1, padding: 15, borderRadius: 12, marginHorizontal: 5, alignItems: 'center' },
+  btnT_W: { color: '#fff', fontWeight: 'bold' },
+  statsEntryBtn: { marginTop: 20 },
+  statsEntryText: { color: '#3B82F6', fontWeight: 'bold', fontSize: 16 },
+  statsCard: { backgroundColor: '#F1F5F9', width: '100%', padding: 20, borderRadius: 20 },
+  statItem: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
+  statLabel: { color: '#64748B', fontWeight: '600' },
+  statValue: { color: '#0F172A', fontWeight: '800' },
+  header: { width: BOARD_SIZE, marginBottom: 15 },
+  headerTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  backText: { fontSize: 16, color: '#64748B', fontWeight: 'bold' },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+  darkHeaderTitle: { color: '#F8FAFC' },
+  headerSubTitle: { fontSize: 12, color: '#3B82F6', fontWeight: 'bold', textAlign: 'center' },
+  statsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#F1F5F9', padding: 12, borderRadius: 12 },
+  darkStatsRow: { backgroundColor: '#1E293B' },
+  mistakeText: { color: '#EF4444', fontWeight: 'bold' },
+  scoreBox: { alignItems: 'center' },
+  scoreTitle: { fontSize: 8, color: '#64748B', fontWeight: 'bold' },
+  scoreValue: { fontSize: 16, fontWeight: '800', color: '#3B82F6' },
+  timerBox: { flexDirection: 'row', alignItems: 'center' },
+  timerText: { fontWeight: 'bold', marginRight: 8 },
+  darkTimerText: { color: '#fff' },
+  board: { width: BOARD_SIZE, height: BOARD_SIZE, borderWidth: 2, borderColor: '#0F172A', backgroundColor: '#fff', borderRadius: 8, overflow: 'hidden' },
+  darkBoard: { backgroundColor: '#1E293B', borderColor: '#000' },
+  row: { flexDirection: 'row' },
+  cell: { width: CELL_SIZE, height: CELL_SIZE, borderWidth: 0.5, borderColor: '#E2E8F0', justifyContent: 'center', alignItems: 'center' },
+  borderR: { borderRightWidth: 2, borderRightColor: '#0F172A' },
+  borderB: { borderBottomWidth: 2, borderBottomColor: '#0F172A' },
+  relHighlight: { backgroundColor: '#F1F5F9' },
+  sameHighlight: { backgroundColor: '#E0F2FE' },
+  darkRelHighlight: { backgroundColor: 'rgba(51, 65, 85, 0.6)' }, // Dark mode satır/sütun vurgusu
+  darkSameHighlight: { backgroundColor: 'rgba(56, 189, 248, 0.2)' },
+  darkSel: { backgroundColor: 'rgba(56, 189, 248, 0.4)' },
+  sel: { backgroundColor: '#BAE6FD' },
+  cellText: { fontSize: CELL_SIZE * 0.5, fontWeight: 'bold' },
+  fixedT: { color: '#0F172A' },
+  darkFixedT: { color: '#fff' },
+  userT: { color: '#3B82F6' },
+  errorT: { color: '#EF4444' },
+  notesContainer: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', height: '100%' },
+  noteText: { width: '33%', height: '33%', fontSize: 8, textAlign: 'center', color: '#94A3B8' },
+  bottomContainer: { flex: 1, justifyContent: 'flex-end', width: BOARD_SIZE, paddingBottom: 30 },
+  controlsRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15 },
+  actionBtn: { flex: 1, padding: 12, borderRadius: 12, marginHorizontal: 3, alignItems: 'center' },
+  lightActionBtn: { backgroundColor: '#F1F5F9' },
+  activePencilBtn: { backgroundColor: '#3B82F6' },
+  activePencilText: { color: '#fff', fontWeight: 'bold' },
+  hintBtn: { backgroundColor: '#F59E0B' },
+  numPad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
+  numBtn: { width: (BOARD_SIZE / 5) - 8, height: 55, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', borderRadius: 12, elevation: 2 },
+  darkNumBtn: { backgroundColor: '#1E293B' },
+  numBtnT: { fontSize: 24, fontWeight: 'bold' },
+  darkNumBtnT: { color: '#fff' },
+  pauseOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(255,255,255,0.95)', justifyContent: 'center', alignItems: 'center', zIndex: 5 },
+  pauseTitle: { fontSize: 24, fontWeight: 'bold', marginBottom: 20 },
+  resumeBtn: { backgroundColor: '#3B82F6', padding: 15, borderRadius: 25 },
+  resumeBtnText: { color: '#fff', fontWeight: 'bold' },
+  resOverlay: { position: 'absolute', top: '25%', width: BOARD_SIZE * 0.9, backgroundColor: '#fff', padding: 30, borderRadius: 20, alignItems: 'center', elevation: 10 },
+  darkResOverlay: { backgroundColor: '#1E293B' },
+  resTitle: { fontSize: 24, fontWeight: 'bold', marginBottom: 10 },
+  resText: { marginBottom: 20 },
+  nextBtn: { backgroundColor: '#10B981', padding: 15, borderRadius: 15, width: '100%', alignItems: 'center' },
+  nextBtnText: { color: '#fff', fontWeight: 'bold' },
+  menuReturnBtn: { backgroundColor: '#F1F5F9', padding: 15, borderRadius: 15, width: '100%', alignItems: 'center' },
+  menuReturnText: { color: '#64748B', fontWeight: 'bold' },
+  
+});
+
+export default SudokuApp;

@@ -1,6 +1,9 @@
-// --- utils.js ---
-
 export const createEmptyBoard = () => Array(9).fill(null).map(() => Array(9).fill(0));
+
+const seededRandom = (seed) => {
+  const x = Math.sin(seed) * 10000;
+  return x - Math.floor(x);
+};
 
 const isValidForGeneration = (board, row, col, num) => {
   for (let i = 0; i < 9; i++) {
@@ -16,15 +19,24 @@ const isValidForGeneration = (board, row, col, num) => {
   return true;
 };
 
-const fillBoard = (board) => {
+const fillBoard = (board, seed = null) => {
   for (let row = 0; row < 9; row++) {
     for (let col = 0; col < 9; col++) {
       if (board[row][col] === 0) {
-        const numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9].sort(() => Math.random() - 0.5);
+        let numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        if (seed !== null) {
+          for (let i = numbers.length - 1; i > 0; i--) {
+            const j = Math.floor(seededRandom(seed + i + row + col) * (i + 1));
+            [numbers[i], numbers[j]] = [numbers[j], numbers[i]];
+          }
+        } else {
+          numbers.sort(() => Math.random() - 0.5);
+        }
+
         for (let num of numbers) {
           if (isValidForGeneration(board, row, col, num)) {
             board[row][col] = num;
-            if (fillBoard(board)) return true;
+            if (fillBoard(board, seed)) return true;
             board[row][col] = 0; 
           }
         }
@@ -35,9 +47,9 @@ const fillBoard = (board) => {
   return true;
 };
 
-export const generatePuzzle = (emptyCells = 40) => {
+export const generatePuzzle = (emptyCells = 40, seed = null) => {
   const board = createEmptyBoard();
-  fillBoard(board);
+  fillBoard(board, seed);
 
   const solution = board.map(row => [...row]);
 
@@ -51,8 +63,15 @@ export const generatePuzzle = (emptyCells = 40) => {
 
   let removed = 0;
   while (removed < emptyCells) {
-    let r = Math.floor(Math.random() * 9);
-    let c = Math.floor(Math.random() * 9);
+    let r, c;
+    if (seed !== null) {
+        r = Math.floor(seededRandom(seed + removed) * 9);
+        c = Math.floor(seededRandom(seed + removed + 100) * 9);
+    } else {
+        r = Math.floor(Math.random() * 9);
+        c = Math.floor(Math.random() * 9);
+    }
+
     if (puzzle[r][c].value !== 0) {
       puzzle[r][c].value = 0;
       puzzle[r][c].isFixed = false;
